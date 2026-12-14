@@ -1609,3 +1609,18 @@ body.light-mode .set-menu {
   backdrop-filter: blur(30px) saturate(210%);
   border-color: rgba(0,0,0,0.14);
 }
+
+/* "Settings" and the close button stay put; the list scrolls and fades out under them
+   (same as the Subject and Lecture lists) */
+.settings-dropdown.set-panel { --set-head: 52px; padding: 0; max-height: none; overflow: hidden; }
+.set-panel .set-title { position: absolute; top: 0; left: 0; right: 0; z-index: 2; height: var(--set-head); box-sizing: border-box; padding: 0 16px 0 18px; }
+.set-scroll {
+  box-sizing: border-box;
+  max-height: calc(100vh - var(--header-h, 65px) - 47px);
+  max-height: calc(100dvh - var(--header-h, 65px) - 47px);
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--set-head) 8px 10px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--set-head) - 12px), #000 calc(var(--set-head) + 1px));
+  mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--set-head) - 12px), #000 calc(var(--set-head) + 1px));
+}
+.set-scroll > .set-section:first-child { padding-top: 6px; }
