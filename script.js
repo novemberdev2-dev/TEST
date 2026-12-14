@@ -30,7 +30,7 @@ document.addEventListener('keydown', function (e) {
   document.addEventListener('touchmove', function (e) {
     if (e.touches.length !== 1) return;
     if (e.target.closest && e.target.closest('.set-range')) return;
-    const panel = e.target.closest && e.target.closest('.set-panel');
+    const panel = e.target.closest && e.target.closest('.set-scroll');
     if (panel && panel.scrollHeight > panel.clientHeight) return;   // the Settings box scrolls by itself
     const dy = e.touches[0].clientY - startY;
     const atTop = (window.pageYOffset || document.documentElement.scrollTop || 0) <= 0;
