@@ -179,7 +179,7 @@
           </div>
           <div class="set-row" data-row="pen_size">
             <button type="button" class="set-head" onclick="toggleSetRow('pen_size')"><span>Size</span><span class="set-value"><span id="set-val-pen_size"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></button>
-            <div class="set-more"><div class="set-more-inner"><div class="set-slider"><span class="set-end set-end-small"></span><input type="range" class="set-range" id="set-range-pen_size" min="10" max="100" step="10" aria-label="Size" oninput="choosePref('pen_size', this.value)"><span class="set-end set-end-big"></span></div></div></div>
+            <div class="set-more"><div class="set-more-inner"><div class="set-slider"><span class="set-end set-end-small"></span><input type="range" class="set-range" id="set-range-pen_size" min="10" max="100" step="1" aria-label="Size" oninput="setSize('pen_size', this.value)"><span class="set-end set-end-big"></span></div></div></div>
           </div>
           </div>
 
@@ -187,7 +187,7 @@
           <div class="set-group">
           <div class="set-row" data-row="eraser_size">
             <button type="button" class="set-head" onclick="toggleSetRow('eraser_size')"><span>Size</span><span class="set-value"><span id="set-val-eraser_size"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></button>
-            <div class="set-more"><div class="set-more-inner"><div class="set-slider"><span class="set-end set-end-small"></span><input type="range" class="set-range" id="set-range-eraser_size" min="10" max="100" step="10" aria-label="Size" oninput="choosePref('eraser_size', this.value)"><span class="set-end set-end-big"></span></div></div></div>
+            <div class="set-more"><div class="set-more-inner"><div class="set-slider"><span class="set-end set-end-small"></span><input type="range" class="set-range" id="set-range-eraser_size" min="10" max="100" step="1" aria-label="Size" oninput="setSize('eraser_size', this.value)"><span class="set-end set-end-big"></span></div></div></div>
           </div>
           <div class="set-row">
             <button type="button" class="set-head" id="set-switch-eraser_object" role="switch" aria-checked="false" onclick="toggleEraseObject()"><span>Erase entire object</span><span class="set-switch"></span></button>
