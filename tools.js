@@ -622,16 +622,15 @@ let currentTool = null;       // 'pen' | 'eraser' | null
 let activeDrawState = null;
 let blockMetrics = {};        // qn -> {left, top, width} in page coordinates
 
+// Only listens while scrolling really has to be blocked: an always-on listener makes every swipe wait for it.
+const swallowTouch = e => e.preventDefault();
 function updateGlobalScrollLock() {
     const locked = !!currentTool && !stylusOnly;
     document.documentElement.classList.toggle('drawing-lock', locked);
     document.body.classList.toggle('drawing-lock', locked);
+    if (locked) document.addEventListener('touchmove', swallowTouch, { passive: false });
+    else document.removeEventListener('touchmove', swallowTouch);
 }
-
-// While a tool is on, swallow touchmove so the page can't scroll.
-document.addEventListener('touchmove', function (e) {
-    if (currentTool && !stylusOnly) e.preventDefault();
-}, { passive: false });
 
 function measureBlocks() {
     blockMetrics = {};
@@ -640,7 +639,7 @@ function measureBlocks() {
         if (qb.style.display === 'none') return;
         const r = qb.getBoundingClientRect();
         if (!r.width) return;
-        blockMetrics[qb.dataset.qn] = { left: r.left + sx, top: r.top + sy, width: r.width };
+        blockMetrics[qb.dataset.qn] = { left: r.left + sx, top: r.top + sy, width: r.width, height: r.height };
     });
 }
 
@@ -648,9 +647,7 @@ function nearestBlock(py) {
     let best = null, bestD = Infinity;
     Object.keys(blockMetrics).forEach(n => {
         const m = blockMetrics[n];
-        const qb = document.querySelector('.q-block[data-qn="' + n + '"]');
-        const h = qb ? qb.getBoundingClientRect().height : 0;
-        const d = py < m.top ? m.top - py : (py > m.top + h ? py - (m.top + h) : 0);
+        const d = py < m.top ? m.top - py : (py > m.top + m.height ? py - (m.top + m.height) : 0);
         if (d < bestD) { bestD = d; best = n; }
     });
     return best;
@@ -678,10 +675,9 @@ function strokeD(stroke, m) {
     return d + ` L ${f(l[0])} ${f(l[1])}`;
 }
 
-function redrawAll() {
+function redrawAll(measured) {       // measured = true: nothing moved, skip re-measuring the page
     if (!drawLayer) return;
-    sizeDrawLayer();
-    measureBlocks();
+    if (!measured) { sizeDrawLayer(); measureBlocks(); }
     drawLayer.querySelectorAll('.draw-path').forEach(p => p.remove());
     const cur = drawLayer.querySelector('.eraser-cursor');
     Object.keys(drawingsStore).forEach(n => {
@@ -712,8 +708,7 @@ function initGlobalDrawing() {
         const pencil = Array.from(e.changedTouches).some(x => x.touchType === 'stylus');   // iPad
         if ((pencil || activeDrawState) && e.cancelable) e.preventDefault();             // other tablets
     };
-    drawLayer.addEventListener('touchstart', holdForPencil, { passive: false });
-    drawLayer.addEventListener('touchmove', holdForPencil, { passive: false });
+    drawLayer.holdForPencil = holdForPencil;               // switched on and off by setTool()
     drawLayer.addEventListener('pointerdown', startDraw);
     drawLayer.addEventListener('pointermove', moveDraw);
     drawLayer.addEventListener('pointerup', endDraw);
@@ -732,6 +727,10 @@ function setTool(tool) {
     currentTool = tool;
     if (drawLayer) {
         drawLayer.classList.toggle('active', !!tool);
+        ['touchstart', 'touchmove'].forEach(type => {
+            if (tool) drawLayer.addEventListener(type, drawLayer.holdForPencil, { passive: false });
+            else drawLayer.removeEventListener(type, drawLayer.holdForPencil);
+        });
         drawLayer.classList.toggle('tool-eraser', tool === 'eraser');
         const cur = drawLayer.querySelector('.eraser-cursor');
         if (cur) cur.style.display = 'none';
@@ -814,7 +813,7 @@ function flushDraw(st) {
         st.path.setAttribute('d', strokeD(st.stroke, st.m));
     } else if (st.dirty) {
         st.dirty = false;
-        redrawAll();
+        redrawAll(true);
     }
 }
 function scheduleFlush(st) {
