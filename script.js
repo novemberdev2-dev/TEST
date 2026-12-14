@@ -29,6 +29,7 @@ document.addEventListener('keydown', function (e) {
   }, { passive: true });
   document.addEventListener('touchmove', function (e) {
     if (e.touches.length !== 1) return;
+    if (e.target.closest && e.target.closest('.set-range')) return;
     const panel = e.target.closest && e.target.closest('.set-panel');
     if (panel && panel.scrollHeight > panel.clientHeight) return;   // the Settings box scrolls by itself
     const dy = e.touches[0].clientY - startY;
@@ -223,6 +224,44 @@ window.addEventListener('resize', closeSetMenu);
 function toggleEraseObject() {
   choosePref('eraser_object', getPref('eraser_object') === 'on' ? 'off' : 'on');
 }
+
+// ----- size sliders -----
+// only touches the number and the blue part, so it keeps up with the finger
+function setSize(key, value) {
+  const range = document.getElementById('set-range-' + key);
+  range.value = value;
+  range.style.setProperty('--p', (range.value - range.min) / (range.max - range.min));
+  document.getElementById('set-val-' + key).textContent = range.value + '%';
+  try { localStorage.setItem('medq_' + key, range.value); } catch (e) {}
+}
+
+// the handle jumps to the finger and follows it, wherever on the slider the drag starts
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.set-range').forEach(range => {
+    const key = range.id.replace('set-range-', '');
+    let pointer = null;
+    function follow(e) {
+      const r = range.getBoundingClientRect();
+      const thumb = parseFloat(getComputedStyle(range).getPropertyValue('--thumb')) || 0;
+      const scale = r.width / range.offsetWidth || 1;         // the box may still be growing open
+      const p = (e.clientX - r.left - thumb * scale / 2) / (r.width - thumb * scale);
+      const min = Number(range.min), max = Number(range.max);
+      setSize(key, Math.round(min + Math.max(0, Math.min(1, p)) * (max - min)));
+    }
+    range.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      pointer = e.pointerId;
+      try { range.setPointerCapture(pointer); } catch (err) {}
+      follow(e);
+    });
+    range.addEventListener('pointermove', e => { if (e.pointerId === pointer) follow(e); });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type =>
+      range.addEventListener(type, () => { pointer = null; }));
+    // stop the browser's own (slower) touch dragging from fighting with this
+    range.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  });
+});
 
 function choosePref(key, value) {
   try { localStorage.setItem('medq_' + key, value); } catch (e) {}
