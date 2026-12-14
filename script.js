@@ -167,7 +167,10 @@ function renderSettings() {
     const label = document.getElementById('set-val-' + key);
     if (label) label.textContent = isSize ? value + '%' : cap(value);
     const range = document.getElementById('set-range-' + key);
-    if (range) range.value = value;
+    if (range) {
+      range.value = value;
+      range.style.setProperty('--p', (range.value - range.min) / (range.max - range.min));   // blue part of the track
+    }
     document.querySelectorAll('.set-opt[data-key="' + key + '"]').forEach(o => o.classList.toggle('selected', o.dataset.val === value));
   });
   const sw = document.getElementById('set-switch-eraser_object');
