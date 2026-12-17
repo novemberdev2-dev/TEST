@@ -130,17 +130,16 @@ function toggleSettingsDropdown() {
   } else {
     closeSetRows();
     renderSettings();
-    document.getElementById('filter-dropdown').classList.remove('open');
-    document.getElementById('filter-btn').classList.remove('dropdown-open');
-    closeModeDropdown();
+    closeFilterDropdown();
     dropdown.classList.add('open');
     btn.classList.add('dropdown-open');
   }
 }
 
 function closeSettingsDropdown() {
-  closeSetMenu();
-  document.getElementById('settings-dropdown').classList.remove('open');
+  const dropdown = document.getElementById('settings-dropdown');
+  if (dropdown.classList.contains('open')) closeSetMenu();
+  dropdown.classList.remove('open');
   document.getElementById('settings-btn').classList.remove('dropdown-open');
 }
 
@@ -188,6 +187,7 @@ function closeSetRows() {
 // the small list that opens beside Mode / Color / Side
 function closeSetMenu() {
   document.querySelectorAll('.set-menu.open').forEach(menu => menu.classList.remove('open'));
+  document.querySelectorAll('.set-head.list-open').forEach(head => head.classList.remove('list-open'));
 }
 
 function toggleSetMenu(key, btn) {
@@ -204,6 +204,7 @@ function toggleSetMenu(key, btn) {
   menu.style.top = (up ? r.top + 4 - h : Math.max(8, Math.min(below, vh - h - 8))) + 'px';
   menu.style.transformOrigin = up ? '85% 100%' : '85% 0';
   menu.classList.add('open');
+  btn.classList.add('list-open');
 }
 
 document.addEventListener('click', function (e) {
@@ -273,68 +274,83 @@ const FILTER_TYPE_MAP = {
   rs:  'Respiratory system'
 };
 
-// Pending selection while dropdown is open
-let _pendingFilter = null;
+// ===== FILTER BOX: Block (one or more) + Separated by (Year / Subject) =====
+// Same box as Settings. Every choice is applied and saved straight away.
+const BLOCK_LABELS = { ibs: 'IBS 🧪', msd: 'MSD 🦴', hp: 'HP 🩸', cvs: 'CVS 🫀', rs: 'RS 🫁' };
+
+function getSavedBlocks() {
+  try {
+    const v = JSON.parse(localStorage.getItem('medq_filter_v2') || 'null');
+    if (Array.isArray(v) && v.length && (v.includes('all') || v.every(k => BLOCK_LABELS[k]))) return v;
+  } catch (e) {}
+  return ['all'];
+}
+
+// shows the saved choices: ticks in the lists, and the text on the right of each row
+function renderFilterUI() {
+  const blocks = getSavedBlocks();
+  const isAll = blocks.includes('all');
+  document.querySelectorAll('#set-menu-f_block .set-opt').forEach(o =>
+    o.classList.toggle('selected', isAll ? o.dataset.val === 'all' : blocks.includes(o.dataset.val)));
+  // All -> "All" · one block -> its name · two or more -> just how many
+  document.getElementById('fval-block').textContent = isAll ? 'All' : (blocks.length === 1 ? BLOCK_LABELS[blocks[0]] : String(blocks.length));
+  const mode = getViewMode();
+  document.getElementById('fval-view').textContent = mode === 'subject' ? 'Subject' : 'Year';
+  document.querySelectorAll('#set-menu-f_view .set-opt').forEach(o => o.classList.toggle('selected', o.dataset.val === mode));
+}
+
+let _filterApplyTimer = 0;
+function toggleBlock(key) {
+  let list = getSavedBlocks();
+  if (key === 'all') {
+    list = ['all'];
+  } else {
+    list = list.filter(k => k !== 'all');
+    if (list.includes(key)) list = list.filter(k => k !== key); else list.push(key);
+    if (list.length === 0 || list.length === Object.keys(BLOCK_LABELS).length) list = ['all'];   // nothing or everything ticked = All
+  }
+  try { localStorage.setItem('medq_filter_v2', JSON.stringify(list)); } catch (e) {}
+  renderFilterUI();                       // the list stays open so more blocks can be ticked
+  clearTimeout(_filterApplyTimer);
+  _filterApplyTimer = setTimeout(() => applyFilter(list, false), 150);   // rebuild once, after the last tap
+}
+
+function chooseViewMode(mode) {
+  setViewMode(mode);
+  renderFilterUI();
+  renderAllSectionCards();
+  closeSetMenu();
+}
+
+function positionFilterPanel() {
+  const panel = document.getElementById('filter-panel');
+  const r = panel.parentElement.getBoundingClientRect();           // the filter icon
+  const vw = document.documentElement.clientWidth, w = panel.offsetWidth;
+  const left = Math.max(8, Math.min(r.right - w, vw - w - 8));      // under the icon, but never off the screen
+  panel.style.right = (r.right - left - w) + 'px';
+  panel.style.transformOrigin = (r.left + r.width / 2 - left) + 'px -29px';   // springs out of the icon
+}
 
 function toggleFilterDropdown() {
-  const dropdown = document.getElementById('filter-dropdown');
-  const btn = document.getElementById('filter-btn');
-  if (dropdown.classList.contains('open')) {
-    dropdown.classList.remove('open');
-    btn.classList.remove('dropdown-open');
-    _pendingFilter = null;
-  } else {
-    document.getElementById('settings-dropdown').classList.remove('open');
-    document.getElementById('settings-btn').classList.remove('dropdown-open');
-    closeModeDropdown();
-    // Initialise pending from saved
-    const saved = JSON.parse(localStorage.getItem('medq_filter_v2') || 'null') || ['all'];
-    _pendingFilter = saved.slice();
-    renderFilterPills();
-    dropdown.classList.add('open');
-    btn.classList.add('dropdown-open');
-  }
+  const panel = document.getElementById('filter-panel');
+  if (panel.classList.contains('open')) { closeFilterDropdown(); return; }
+  closeSettingsDropdown();
+  closeSetRows();
+  renderFilterUI();
+  positionFilterPanel();
+  panel.classList.add('open');
+  document.getElementById('filter-btn').classList.add('dropdown-open');
 }
 
-function renderFilterPills() {
-  const allPill = document.getElementById('fpill-all');
-  ['all','ibs','msd','hp','cvs','rs'].forEach(key => {
-    const el = document.getElementById('fpill-' + key);
-    if (!el) return;
-    el.classList.toggle('selected', _pendingFilter.includes(key));
-  });
-}
-
-function toggleFilterPill(key) {
-  if (key === 'all') {
-    _pendingFilter = ['all'];
-  } else {
-    // Remove 'all' if it's there
-    _pendingFilter = _pendingFilter.filter(k => k !== 'all');
-    if (_pendingFilter.includes(key)) {
-      _pendingFilter = _pendingFilter.filter(k => k !== key);
-      if (_pendingFilter.length === 0) _pendingFilter = ['all'];
-    } else {
-      _pendingFilter.push(key);
-    }
-  }
-  renderFilterPills();
-}
-
-function saveFilter() {
-  if (!_pendingFilter || _pendingFilter.length === 0) _pendingFilter = ['all'];
-  localStorage.setItem('medq_filter_v2', JSON.stringify(_pendingFilter));
-  document.getElementById('filter-dropdown').classList.remove('open');
+function closeFilterDropdown() {
+  const panel = document.getElementById('filter-panel');
+  if (panel.classList.contains('open')) closeSetMenu();
+  panel.classList.remove('open');
   document.getElementById('filter-btn').classList.remove('dropdown-open');
-  applyFilter(_pendingFilter, true);
-  _pendingFilter = null;
 }
-
-function cancelFilter() {
-  document.getElementById('filter-dropdown').classList.remove('open');
-  document.getElementById('filter-btn').classList.remove('dropdown-open');
-  _pendingFilter = null;
-}
+window.addEventListener('resize', function () {
+  if (document.getElementById('filter-panel').classList.contains('open')) positionFilterPanel();
+});
 
 // ===== SUBJECT DATA =====
 const ALL_SECTIONS = [
@@ -819,52 +835,13 @@ msd: [
 
 };
 
-// ===== VIEW MODE (global: By Year / By Subject, set from the header) =====
+// ===== VIEW MODE (By Year / By Subject, chosen in the Filter box: "Separated by") =====
 function getViewMode() {
   return localStorage.getItem('medq_view_mode') === 'subject' ? 'subject' : 'year';
 }
 
 function setViewMode(mode) {
   localStorage.setItem('medq_view_mode', mode);
-}
-
-function renderModeOptions() {
-  const mode = getViewMode();
-  const y = document.getElementById('mode-opt-year');
-  const sj = document.getElementById('mode-opt-subject');
-  if (y)  y.classList.toggle('selected', mode === 'year');
-  if (sj) sj.classList.toggle('selected', mode === 'subject');
-}
-
-function toggleModeDropdown() {
-  const dropdown = document.getElementById('mode-dropdown');
-  const btn = document.getElementById('mode-btn');
-  if (dropdown.classList.contains('open')) {
-    closeModeDropdown();
-    return;
-  }
-  // close the other header dropdowns
-  closeSettingsDropdown();
-  document.getElementById('filter-dropdown').classList.remove('open');
-  document.getElementById('filter-btn').classList.remove('dropdown-open');
-  _pendingFilter = null;
-  renderModeOptions();
-  dropdown.classList.add('open');
-  btn.classList.add('dropdown-open');
-}
-
-function closeModeDropdown() {
-  const dropdown = document.getElementById('mode-dropdown');
-  const btn = document.getElementById('mode-btn');
-  if (dropdown) dropdown.classList.remove('open');
-  if (btn) btn.classList.remove('dropdown-open');
-}
-
-function selectViewMode(mode) {
-  setViewMode(mode);
-  renderModeOptions();
-  renderAllSectionCards();
-  closeModeDropdown();
 }
 
 // "Not yet" block shown in the middle of a section that has no subject split yet
@@ -1136,13 +1113,8 @@ function applyFilter(activeKeys, animate) {
 document.addEventListener('click', function (e) {
   const settingsWrapper = document.querySelector('.settings-dropdown-wrapper');
   if (settingsWrapper && !settingsWrapper.contains(e.target)) closeSettingsDropdown();
-  const modeWrapper = document.querySelector('.mode-dropdown-wrapper');
-  if (modeWrapper && !modeWrapper.contains(e.target)) closeModeDropdown();
   const filterWrapper = document.querySelector('.filter-dropdown-wrapper');
-  if (filterWrapper && !filterWrapper.contains(e.target)) {
-    document.getElementById('filter-dropdown').classList.remove('open');
-    document.getElementById('filter-btn').classList.remove('dropdown-open');
-  }
+  if (filterWrapper && !filterWrapper.contains(e.target)) closeFilterDropdown();
 });
 
 // ===== INIT =====
@@ -1154,10 +1126,9 @@ window.onload = function () {
   renderSettings();
 
   restoreProfile();
-  renderModeOptions();
+  renderFilterUI();
 
-  const savedFilter = JSON.parse(localStorage.getItem('medq_filter_v2') || 'null') || ['all'];
-  applyFilter(savedFilter, false);
+  applyFilter(getSavedBlocks(), false);
 };
 
 // ===== WARM-UP: pre-load the data of the linked pages in the background =====
