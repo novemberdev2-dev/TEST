@@ -595,9 +595,10 @@ function strokeTouched(stroke, m, px, py) {
    Drawings saved before colours existed are a plain list of points: red, 3px. */
 function strokePoints(s) { return Array.isArray(s) ? s : s.p; }
 function withPoints(s, pts) { return Array.isArray(s) ? { c: 'red', w: 3, p: pts } : { c: s.c, w: s.w, p: pts }; }
-function makePath(stroke, m) {
+function makePath(stroke, m, n) {
     const path = document.createElementNS(SVGNS, 'path');
     path.setAttribute('class', 'draw-path');
+    path.setAttribute('data-n', n);
     path.style.stroke = PEN_COLORS[stroke.c] || PEN_COLORS.red;
     path.style.strokeWidth = stroke.w || 3;
     path.setAttribute('d', strokeD(stroke, m));
@@ -613,14 +614,69 @@ if (!drawingsStore) {
         Object.keys(old).forEach(n => { drawingsStore[n] = old[n].map(s => s.map(p => [p[0], p[1] - 40])); });
     } catch (e) {}
 }
-function saveDrawings() {
-    storeSet(DRAWINGS_KEY, JSON.stringify(drawingsStore));
+/* Saving. Writing every drawing after every stroke got slower and slower (and filled the iPad's ~5 MB
+   of storage after ~150 strokes, after which nothing could be saved). Now: points are rounded and thinned
+   (see simplifyPoints), and the save waits until you pause or leave the page. */
+let saveTimer = 0;
+function saveDrawings(now) {
+    if (now) {
+        clearTimeout(saveTimer); saveTimer = 0;
+        storeSet(DRAWINGS_KEY, JSON.stringify(drawingsStore));
+        return;
+    }
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => { saveTimer = 0; storeSet(DRAWINGS_KEY, JSON.stringify(drawingsStore)); }, 700);
+}
+window.addEventListener('pagehide', () => { abortDraw(); saveDrawings(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { abortDraw(); saveDrawings(true); } });
+window.addEventListener('blur', () => abortDraw());
+
+const roundX = v => Math.round(v * 10000) / 10000;   // fraction of the block width
+const roundY = v => Math.round(v * 10) / 10;         // px from the block top
+
+// Ramer-Douglas-Peucker: drops points that lie within `tol` px of the line between their neighbours
+function simplifyPoints(pts, w, tol) {
+    const n = pts.length;
+    if (n < 3) return pts;
+    const X = pts.map(p => p[0] * w), Y = pts.map(p => p[1]);
+    const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1;
+    const stack = [[0, n - 1]];
+    while (stack.length) {
+        const [a, b] = stack.pop();
+        const dx = X[b] - X[a], dy = Y[b] - Y[a], len = Math.sqrt(dx * dx + dy * dy);
+        let dmax = 0, idx = -1;
+        for (let i = a + 1; i < b; i++) {
+            const d = len ? Math.abs(dy * (X[i] - X[a]) - dx * (Y[i] - Y[a])) / len : Math.hypot(X[i] - X[a], Y[i] - Y[a]);
+            if (d > dmax) { dmax = d; idx = i; }
+        }
+        if (idx > 0 && dmax > tol) { keep[idx] = 1; stack.push([a, idx], [idx, b]); }
+    }
+    return pts.filter((p, i) => keep[i]);
+}
+function compactStroke(stroke, w) {
+    const pts = strokePoints(stroke).map(p => [roundX(p[0]), roundY(p[1])]);
+    return withPoints(stroke, simplifyPoints(pts, w, 0.35));
+}
+// drawings saved by earlier versions are large: shrink them once, when the page opens
+function compactSavedDrawings() {
+    let raw = ''; try { raw = localStorage.getItem(DRAWINGS_KEY) || ''; } catch (e) {}
+    if (raw.length < 120000) return;
+    Object.keys(drawingsStore).forEach(n => {
+        const m = blockMetrics[n]; if (!m) return;
+        drawingsStore[n] = drawingsStore[n].map(s => compactStroke(s, m.width));
+    });
+    saveDrawings(true);
+    redrawAll(true);
 }
 
 let drawLayer = null;
 let currentTool = null;       // 'pen' | 'eraser' | null
 let activeDrawState = null;
 let blockMetrics = {};        // qn -> {left, top, width} in page coordinates
+let metricsStale = true;      // set when the page layout may have changed; startDraw then measures again
+let eraserCursor = null;
+const bboxCache = new WeakMap();   // stroke -> [minX, maxX, minY, maxY] (fraction, fraction, px)
+const erasedN = new Set();         // questions whose strokes changed while erasing
 
 // Only listens while scrolling really has to be blocked: an always-on listener makes every swipe wait for it.
 const swallowTouch = e => e.preventDefault();
@@ -633,6 +689,7 @@ function updateGlobalScrollLock() {
 }
 
 function measureBlocks() {
+    metricsStale = false;
     blockMetrics = {};
     const sx = window.pageXOffset, sy = window.pageYOffset;
     document.querySelectorAll('.q-block').forEach(qb => {
@@ -684,12 +741,25 @@ function redrawAll(measured) {       // measured = true: nothing moved, skip re-
         const m = blockMetrics[n];
         if (!m) return;                       // question currently hidden
         drawingsStore[n].forEach(stroke => {
-            drawLayer.insertBefore(makePath(stroke, m), cur);
+            drawLayer.insertBefore(makePath(stroke, m, n), cur);
         });
     });
 }
+// erasing only rebuilds the questions that actually changed
+function redrawBlocks(set) {
+    if (!drawLayer) return;
+    const cur = drawLayer.querySelector('.eraser-cursor');
+    drawLayer.querySelectorAll('.draw-path').forEach(p => { if (set.has(p.getAttribute('data-n'))) p.remove(); });
+    set.forEach(n => {
+        const m = blockMetrics[n];
+        if (!m || !drawingsStore[n]) return;
+        drawingsStore[n].forEach(stroke => drawLayer.insertBefore(makePath(stroke, m, n), cur));
+    });
+    set.clear();
+}
 let redrawQueued = false;
 function queueRedraw() {
+    metricsStale = true;
     if (redrawQueued) return;
     redrawQueued = true;
     requestAnimationFrame(() => { redrawQueued = false; if (!activeDrawState) redrawAll(); });
@@ -701,12 +771,13 @@ function initGlobalDrawing() {
     const cur = document.createElementNS(SVGNS, 'circle');
     cur.setAttribute('class', 'eraser-cursor');
     cur.setAttribute('r', eraserRadius);
+    eraserCursor = cur;
     drawLayer.appendChild(cur);
     // "Use: Pencil": stop the page moving under the pencil, but leave finger swipes alone
     const holdForPencil = e => {
         if (!currentTool || !stylusOnly) return;          // "Hand" is handled by the scroll lock
         const pencil = Array.from(e.changedTouches).some(x => x.touchType === 'stylus');   // iPad
-        if ((pencil || activeDrawState) && e.cancelable) e.preventDefault();             // other tablets
+        if ((pencil || drawingFresh()) && e.cancelable) e.preventDefault();             // other tablets
     };
     drawLayer.holdForPencil = holdForPencil;               // switched on and off by setTool()
     drawLayer.addEventListener('pointerdown', startDraw);
@@ -721,6 +792,7 @@ function initGlobalDrawing() {
     window.addEventListener('resize', queueRedraw);
     window.addEventListener('load', queueRedraw);
     redrawAll();
+    setTimeout(compactSavedDrawings, 400);
 }
 
 function setTool(tool) {
@@ -768,10 +840,23 @@ function pointIn(evt) {
 }
 
 function moveCursor(pt) {
-    const cur = drawLayer.querySelector('.eraser-cursor');
+    const cur = eraserCursor || drawLayer.querySelector('.eraser-cursor');
     cur.style.display = 'block';
     cur.setAttribute('cx', pt.x);
     cur.setAttribute('cy', pt.y);
+}
+
+function bboxOf(stroke) {
+    let b = bboxCache.get(stroke);
+    if (!b) {
+        b = [Infinity, -Infinity, Infinity, -Infinity];
+        strokePoints(stroke).forEach(p => {
+            if (p[0] < b[0]) b[0] = p[0]; if (p[0] > b[1]) b[1] = p[0];
+            if (p[1] < b[2]) b[2] = p[1]; if (p[1] > b[3]) b[3] = p[1];
+        });
+        bboxCache.set(stroke, b);
+    }
+    return b;
 }
 
 function eraseAt(px, py) {
@@ -783,6 +868,9 @@ function eraseAt(px, py) {
         const out = [];
         let touched = false;
         drawingsStore[n].forEach(stroke => {
+            const reach = eraserRadius + (stroke.w || 3) / 2 + 1, b = bboxOf(stroke);   // far away: skip the point-by-point check
+            if (px < m.left + b[0] * m.width - reach || px > m.left + b[1] * m.width + reach ||
+                py < m.top + b[2] - reach || py > m.top + b[3] + reach) { out.push(stroke); return; }
             if (eraseWhole) {
                 if (strokeTouched(stroke, m, px, py)) touched = true; else out.push(stroke);
                 return;
@@ -800,20 +888,33 @@ function eraseAt(px, py) {
             if (run.length) out.push(withPoints(stroke, run));
         });
         if (touched) {
-            changed = true;
+            changed = true; erasedN.add(n);
             if (out.length) drawingsStore[n] = out; else delete drawingsStore[n];
         }
     });
     return changed;
 }
 
+/* While drawing, the path text is only extended with the new points (it used to be rebuilt from every
+   point on every frame, so long strokes got slower the longer they were). */
+function livePath(st) {
+    const p = st.stroke.p, m = st.m, n = p.length;
+    const X = i => m.left + p[i][0] * m.width, Y = i => m.top + p[i][1], f = v => v.toFixed(1);
+    if (n === 1) return `M ${f(X(0))} ${f(Y(0))} l 0.01 0`;
+    if (!st.d) { st.d = `M ${f(X(0))} ${f(Y(0))}`; st.done = 0; }
+    for (let i = st.done + 1; i <= n - 2; i++) {
+        st.d += ` Q ${f(X(i))} ${f(Y(i))} ${f((X(i) + X(i + 1)) / 2)} ${f((Y(i) + Y(i + 1)) / 2)}`;
+        st.done = i;
+    }
+    return st.d + ` L ${f(X(n - 1))} ${f(Y(n - 1))}`;
+}
 function flushDraw(st) {
     st.raf = 0;
     if (st.tool === 'pen') {
-        st.path.setAttribute('d', strokeD(st.stroke, st.m));
+        st.path.setAttribute('d', livePath(st));
     } else if (st.dirty) {
         st.dirty = false;
-        redrawAll(true);
+        redrawBlocks(erasedN);
     }
 }
 function scheduleFlush(st) {
@@ -823,14 +924,18 @@ function scheduleFlush(st) {
 function startDraw(evt) {
     if (!currentTool) return;
     if (stylusOnly && evt.pointerType === 'touch') return;   // a finger scrolls instead
-    if (activeDrawState) return;               // ignore a second finger / palm while drawing
     if (evt.pointerType === 'mouse' && evt.button !== 0) return;
+    if (activeDrawState) {
+        // a palm / second finger while drawing is ignored, but a stroke whose "pen up" got lost must never block the next one
+        if (evt.pointerType === 'touch' && drawingFresh()) return;
+        abortDraw();
+    }
     evt.preventDefault();
-    measureBlocks();
+    if (metricsStale) measureBlocks();
     const pt = pointIn(evt);
     if (drawLayer.setPointerCapture) { try { drawLayer.setPointerCapture(evt.pointerId); } catch (e) {} }
     if (currentTool === 'eraser') {
-        const st = activeDrawState = { tool: 'eraser', pid: evt.pointerId, last: pt, dirty: false, raf: 0 };
+        const st = activeDrawState = { tool: 'eraser', pid: evt.pointerId, ptype: evt.pointerType, t: performance.now(), last: pt, dirty: false, raf: 0 };
         moveCursor(pt);
         if (eraseAt(pt.x, pt.y)) { st.dirty = true; scheduleFlush(st); }
     } else {
@@ -838,11 +943,11 @@ function startDraw(evt) {
         if (n === null) return;
         const m = blockMetrics[n];
         if (!drawingsStore[n]) drawingsStore[n] = [];
-        const stroke = { c: penColor, w: penWidth, p: [[(pt.x - m.left) / m.width, pt.y - m.top]] };
+        const stroke = { c: penColor, w: penWidth, p: [[roundX((pt.x - m.left) / m.width), roundY(pt.y - m.top)]] };
         drawingsStore[n].push(stroke);
-        const path = makePath(stroke, m);
+        const path = makePath(stroke, m, n);
         drawLayer.insertBefore(path, drawLayer.querySelector('.eraser-cursor'));
-        activeDrawState = { tool: 'pen', pid: evt.pointerId, stroke, path, m, last: pt, raf: 0 };
+        activeDrawState = { tool: 'pen', pid: evt.pointerId, ptype: evt.pointerType, t: performance.now(), n, stroke, path, m, last: pt, raf: 0 };
     }
 }
 
@@ -852,6 +957,7 @@ function moveDraw(evt) {
     // Pencil/finger: circle only while touching the screen. Mouse: also follows hover.
     if (currentTool === 'eraser' && (st || evt.pointerType === 'mouse')) moveCursor(pointIn(evt));
     if (!st) return;
+    st.t = performance.now();
     evt.preventDefault();
     const events = (evt.getCoalescedEvents && evt.getCoalescedEvents()) || [];
     if (!events.length) events.push(evt);     // full-rate Apple Pencil samples
@@ -869,7 +975,7 @@ function moveDraw(evt) {
             st.last = pt;
         } else {
             if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.8) continue;
-            st.stroke.p.push([(pt.x - st.m.left) / st.m.width, pt.y - st.m.top]);
+            st.stroke.p.push([roundX((pt.x - st.m.left) / st.m.width), roundY(pt.y - st.m.top)]);
             st.last = pt;
         }
     }
@@ -885,13 +991,30 @@ function endDraw(evt) {
     }
     if (evt.pointerId !== st.pid) return;
     if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0; }
-    if (st.tool === 'eraser') { if (st.dirty) redrawAll(); }
-    else st.path.setAttribute('d', strokeD(st.stroke, st.m));
-    activeDrawState = null;
+    activeDrawState = null;                    // first, so nothing below can leave the page "mid-stroke"
+    try {
+        if (st.tool === 'eraser') { if (st.dirty || erasedN.size) redrawBlocks(erasedN); }
+        else {
+            st.stroke.p = simplifyPoints(st.stroke.p, st.m.width, 0.35);
+            bboxCache.delete(st.stroke);
+            st.path.setAttribute('d', strokeD(st.stroke, st.m));
+        }
+    } catch (e) {}
     saveDrawings();
-    const cur = drawLayer.querySelector('.eraser-cursor');
-    if (cur && evt.pointerType !== 'mouse') cur.style.display = 'none';
+    const cur = eraserCursor || drawLayer.querySelector('.eraser-cursor');
+    if (cur && st.ptype !== 'mouse') cur.style.display = 'none';
 }
+
+// a stroke counts as "being drawn" only while events keep arriving
+function drawingFresh() { return !!activeDrawState && performance.now() - activeDrawState.t < 1500; }
+// ends the current stroke by force (lost pen-up, app switched away, a new stroke starting)
+function abortDraw() {
+    const st = activeDrawState;
+    if (st) endDraw({ pointerId: st.pid, pointerType: st.ptype });
+}
+['pointerup', 'pointercancel'].forEach(type => window.addEventListener(type, e => {
+    if (activeDrawState && e.pointerId === activeDrawState.pid) endDraw(e);
+}, true));
 
 /* ---- Apple Pencil taps on buttons ----
    On iPad, Pencil taps on buttons can lose their click (tiny movement during the tap,
