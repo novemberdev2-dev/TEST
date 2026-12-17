@@ -11,6 +11,15 @@ document.addEventListener('keydown', function (e) {
   }
 });
 
+// ----- HOME PAGE: no zooming (pinch, double-tap, ctrl + wheel / keys) -----
+['gesturestart', 'gesturechange', 'gestureend'].forEach(function (type) {
+  document.addEventListener(type, function (e) { e.preventDefault(); });
+});
+document.addEventListener('wheel', function (e) { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+document.addEventListener('keydown', function (e) {
+  if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '-' || e.key === '=' || e.key === '0')) e.preventDefault();
+});
+
 // ----- APP FEEL: block refreshing (pull-to-refresh is blocked in style.css) -----
 document.addEventListener('keydown', function (e) {
   const key = e.key ? e.key.toLowerCase() : '';
