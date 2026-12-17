@@ -1624,3 +1624,8 @@ body { padding-left: max(15px, env(safe-area-inset-left, 0px)); padding-right: m
 
 /* home page: no pinch-zoom or double-tap zoom (iPad Safari ignores the viewport setting, so this is needed too) */
 html { touch-action: pan-x pan-y; }
+
+/* ===== FILTER BOX (same box as Settings) + turning arrows ===== */
+.filter-panel .set-group { margin-top: 10px; }
+/* the arrow of a row turns while its small list is open, and turns back when it closes (same as the Size rows) */
+.set-head.list-open .set-chev { transform: rotate(180deg); }
