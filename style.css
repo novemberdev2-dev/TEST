@@ -1518,7 +1518,7 @@ html.light-mode-pre body .settings-dropdown.set-panel {
 .set-handle { font-size: 0.82rem; }
 .set-chev { width: 16px; height: 16px; fill: none; stroke: var(--set-text); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
 .set-head[data-menu] .set-chev { pointer-events: none; }
-.set-dot { width: 15px; height: 15px; border-radius: 50%; flex-shrink: 0; box-shadow: 0 0 0 1px rgba(128,128,128,0.55); }
+.set-dot { width: 15px; height: 15px; border-radius: 50%; flex-shrink: 0; }
 .set-more { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 0.22s ease, visibility 0s 0.22s; }
 .set-row.open .set-more { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows 0.22s ease; }
 .set-more-inner { overflow: hidden; min-height: 0; }
@@ -1621,3 +1621,6 @@ body.light-mode .set-menu {
 /* notched phones held sideways: keep the header and cards clear of the notch */
 .main-header { left: max(15px, env(safe-area-inset-left, 0px)); right: max(15px, env(safe-area-inset-right, 0px)); }
 body { padding-left: max(15px, env(safe-area-inset-left, 0px)); padding-right: max(15px, env(safe-area-inset-right, 0px)); }
+
+/* home page: no pinch-zoom or double-tap zoom (iPad Safari ignores the viewport setting, so this is needed too) */
+html { touch-action: pan-x pan-y; }
